@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080d18">
+  <meta name="description" content="Network Packet Analyzer — real-time packet metadata, protocol statistics and network diagnostics.">
+  <title>Network Packet Analyzer</title>
+
+  <!-- Single-file frontend: libraries are loaded from pinned public CDNs. -->
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script>
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          colors: {
+            ink: "#080d18", panel: "#101827", line: "#223047",
+            accent: "#5eead4", muted: "#91a1b8"
+          },
+          boxShadow: { glow: "0 0 32px rgba(45,212,191,.12)" }
+        }
+      }
+    };
+  </script>
+  <script src="https://unpkg.com/htmx.org@2.0.4"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.9/dist/cdn.min.js"></script>
+  <script defer src="https://unpkg.com/hyperscript.org@0.9.14"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"></script>
+  <script type="module">
+    import { animate } from "https://cdn.jsdelivr.net/npm/motion@12.23.24/+esm";
+    window.netscopeAnimate = animate;
+    window.dispatchEvent(new Event("netscope-motion-ready"));
+  </script>
+
+  <style>
+    :root { color-scheme: dark; }
+    body { background:#080d18; color:#e5edf7; }
+    .glass { background:rgba(16,24,39,.82); border:1px solid #223047; backdrop-filter:blur(14px); }
+    .ease-panel { transition: opacity .28s cubic-bezier(.22,1,.36,1), transform .28s cubic-bezier(.22,1,.36,1), border-color .2s ease; }
+    .ease-panel:hover { border-color:#3d6477; transform:translateY(-1px); }
+    .grid-bg { background-image:linear-gradient(rgba(148,163,184,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(148,163,184,.035) 1px,transparent 1px); background-size:32px 32px; }
+    .mono { font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace; }
+    .scrollbar::-webkit-scrollbar { width:7px;height:7px; }
+    .scrollbar::-webkit-scrollbar-thumb { background:#334155;border-radius:8px; }
+    [x-cloak] { display:none!important; }
+    .field { width:100%; border:1px solid #334155; border-radius:.65rem; background:#0b1321; padding:.65rem .8rem; color:#e5edf7; outline:none; }
+    .field:focus { border-color:#5eead4; box-shadow:0 0 0 3px rgba(94,234,212,.1); }
+    .btn { border:1px solid #334155; border-radius:.65rem; padding:.58rem .9rem; font-size:.82rem; font-weight:650; transition:all .2s ease; }
+    .btn:hover { border-color:#5eead4; }
+    .btn-primary { background:#5eead4; color:#06201d; border-color:#5eead4; }
+    .btn-danger { background:rgba(248,113,113,.1); color:#fca5a5; border-color:rgba(248,113,113,.3); }
+    .protocol { border:1px solid #334155; border-radius:999px; padding:.15rem .5rem; font-size:.68rem; letter-spacing:.04em; }
+  </style>
+</head>
+
+<body class="min-h-screen grid-bg" x-data="networkAnalyzer()" x-init="init()" @keydown.escape.window="selectedPacket=null">
+  <div class="min-h-screen">
+    <header class="sticky top-0 z-30 border-b border-line bg-[#080d18]/90 backdrop-blur-xl">
+      <div class="mx-auto flex max-w-[1600px] items-center justify-between gap-4 px-4 py-3 sm:px-6">
+        <div class="flex items-center gap-3">
+          <div class="flex h-10 w-10 items-center justify-center rounded-xl border border-teal-300/30 bg-teal-300/10 text-teal-200 shadow-glow">
+            <svg viewBox="0 0 24 24" class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 12h4l2.2-7 4.2 14 2.2-7H21"/><circle cx="3" cy="12" r="1"/></svg>
+          </div>
+          <div>
+            <div class="font-semibold tracking-wide text-white">NET<span class="text-teal-300">SCOPE</span></div>
+            <div class="text-[10px] uppercase tracking-[.22em] text-slate-500">Network Packet Analyzer</div>
+          </div>
+        </div>
+        <div class="flex items-center gap-3">
+          <div class="hidden items-center gap-2 rounded-full border border-line bg-panel px-3 py-2 text-xs sm:flex">
+            <span class="h-2 w-2 rounded-full" :class="connected ? 'bg-emerald-400 shadow-[0_0_10px_#34d399]' : 'bg-rose-400'"></span>
+            <span x-text="connected ? 'API CONNECTED' : 'API DISCONNECTED'" class="text-slate-300"></span>
+          </div>
+          <button class="btn" @click="settingsOpen=!settingsOpen">Settings</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="mx-auto max-w-[1600px] space-y-5 px-4 py-6 sm:px-6">
+      <section class="flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
+        <div>
+          <p class="mb-2 text-xs font-semibold uppercase tracking-[.25em] text-teal-300">Network observability / Live monitor</p>
+          <h1 class="text-2xl font-semibold tracking-tight text-white sm:text-3xl">Packet intelligence dashboard</h1>
+          <p class="mt-2 max-w-2xl text-sm text-slate-400">Inspect authorized network traffic, protocol distribution, endpoint activity and packet headers in near real time.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <select class="field !w-auto min-w-40 text-sm" x-model="selectedInterface" aria-label="Capture interface">
+            <option value="">Select interface</option>
+            <template x-for="item in interfaces" :key="item.name">
+              <option :value="item.name" x-text="item.name + (item.ipv4 ? ' · '+item.ipv4 : '')"></option>
+            </template>
+          </select>
+          <button class="btn btn-primary" @click="startCapture()" :disabled="busy || !selectedInterface">Start capture</button>
+          <button class="btn btn-danger" @click="stopCapture()" :disabled="busy || !isRunning">Stop capture</button>
+        </div>
+      </section>
+
+      <div class="glass flex flex-col gap-2 rounded-xl px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+        <div class="flex items-center gap-3">
+          <span class="relative flex h-2.5 w-2.5">
+            <span class="absolute inline-flex h-full w-full animate-ping rounded-full opacity-50" :class="isRunning?'bg-emerald-400':'hidden'"></span>
+            <span class="relative inline-flex h-2.5 w-2.5 rounded-full" :class="isRunning?'bg-emerald-400':'bg-slate-500'"></span>
+          </span>
+          <span class="text-sm font-medium" x-text="isRunning ? 'Capture session active' : 'Capture session stopped'"></span>
+          <span class="text-xs text-slate-500" x-text="captureInterface ? '· '+captureInterface : ''"></span>
+        </div>
+        <div class="text-xs text-slate-500" x-text="lastUpdated ? 'Last updated '+lastUpdated : 'Waiting for API connection'"></div>
+      </div>
+
+      <div x-show="error" x-cloak class="rounded-xl border border-rose-400/30 bg-rose-400/10 px-4 py-3 text-sm text-rose-200" x-text="error"></div>
+      <div x-show="notice" x-cloak class="rounded-xl border border-teal-300/30 bg-teal-300/10 px-4 py-3 text-sm text-teal-100" x-text="notice"></div>
+
+      <section class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <template x-for="card in metricCards" :key="card.label">
+          <article class="glass ease-panel rounded-2xl p-4">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-medium uppercase tracking-wider text-slate-400" x-text="card.label"></span>
+              <span class="text-teal-300" x-html="card.icon"></span>
+            </div>
+            <div class="mt-4 flex items-end gap-2">
+              <strong class="text-3xl font-semibold tracking-tight text-white" x-text="card.value"></strong>
+              <span class="pb-1 text-xs text-slate-500" x-text="card.unit"></span>
+            </div>
+            <div class="mt-2 text-xs text-slate-500" x-text="card.note"></div>
+          </article>
+        </template>
+      </section>
+
+      <section class="grid grid-cols-1 gap-4 xl:grid-cols-3">
+        <article class="glass rounded-2xl p-4 xl:col-span-2">
+          <div class="mb-4 flex items-center justify-between gap-3">
+            <div><h2 class="font-semibold text-white">Protocol distribution</h2><p class="text-xs text-slate-500">Observed during the last 60 seconds</p></div>
+            <span class="protocol text-teal-200">LIVE WINDOW</span>
+          </div>
+          <div class="h-64"><canvas id="protocolChart"></canvas></div>
+        </article>
+        <article class="glass rounded-2xl p-4">
+          <h2 class="font-semibold text-white">Traffic summary</h2>
+          <p class="mb-4 text-xs text-slate-500">Last 60 seconds</p>
+          <div class="space-y-4">
+            <div><div class="mb-1 flex justify-between text-xs"><span class="text-slate-400">Packets</span><strong x-text="formatNumber(stats.packets_last_60s||0)"></strong></div><div class="h-2 overflow-hidden rounded-full bg-slate-800"><div class="h-full rounded-full bg-teal-300 transition-all" :style="'width:'+Math.min(100,(stats.packets_last_60s||0)/Math.max(1,stats.packets_last_60s||1)*100)+'%'"></div></div></div>
+            <div><div class="mb-1 flex justify-between text-xs"><span class="text-slate-400">Bytes</span><strong x-text="formatBytes(stats.bytes_last_60s||0)"></strong></div><div class="h-2 overflow-hidden rounded-full bg-slate-800"><div class="h-full rounded-full bg-sky-400" style="width:100%"></div></div></div>
+            <div><div class="mb-1 flex justify-between text-xs"><span class="text-slate-400">Average throughput</span><strong x-text="formatBytes(stats.average_bytes_per_second||0)+'/s'"></strong></div></div>
+          </div>
+          <div class="mt-6 border-t border-line pt-4">
+            <div class="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-500">Top source addresses</div>
+            <template x-if="(stats.top_sources||[]).length===0"><p class="text-xs text-slate-600">No traffic data yet.</p></template>
+            <template x-for="entry in (stats.top_sources||[])" :key="entry.src"><div class="mb-2 flex justify-between gap-2 text-xs"><span class="mono truncate text-slate-300" x-text="entry.src"></span><span class="text-teal-300" x-text="entry.count"></span></div></template>
+          </div>
+        </article>
+      </section>
+
+      <section class="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <article class="glass rounded-2xl p-4">
+          <h2 class="font-semibold text-white">Top destinations</h2>
+          <p class="mb-4 text-xs text-slate-500">By observed packet count</p>
+          <template x-if="(stats.top_destinations||[]).length===0"><p class="text-xs text-slate-600">No destination data yet.</p></template>
+          <template x-for="entry in (stats.top_destinations||[])" :key="entry.dst">
+            <div class="mb-3 flex items-center justify-between gap-3"><span class="mono truncate text-xs text-slate-300" x-text="entry.dst"></span><span class="rounded-md bg-slate-800 px-2 py-1 text-xs text-teal-200" x-text="entry.count"></span></div>
+          </template>
+        </article>
+        <article class="glass rounded-2xl p-4 lg:col-span-2">
+          <div class="flex items-center justify-between"><div><h2 class="font-semibold text-white">Capture diagnostics</h2><p class="text-xs text-slate-500">Backend and collector status</p></div><button class="btn text-xs" @click="refreshAll()">Refresh</button></div>
+          <div class="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div class="rounded-xl bg-slate-900/70 p-3"><div class="text-[10px] uppercase text-slate-500">API</div><div class="mt-1 text-sm" :class="connected?'text-emerald-300':'text-rose-300'" x-text="connected?'Online':'Offline'"></div></div>
+            <div class="rounded-xl bg-slate-900/70 p-3"><div class="text-[10px] uppercase text-slate-500">Collector</div><div class="mt-1 text-sm" :class="isRunning?'text-emerald-300':'text-slate-300'" x-text="isRunning?'Running':'Stopped'"></div></div>
+            <div class="rounded-xl bg-slate-900/70 p-3"><div class="text-[10px] uppercase text-slate-500">Stored records</div><div class="mt-1 text-sm text-white" x-text="formatNumber(status.packet_count||0)"></div></div>
+            <div class="rounded-xl bg-slate-900/70 p-3"><div class="text-[10px] uppercase text-slate-500">Interfaces</div><div class="mt-1 text-sm text-white" x-text="interfaces.length"></div></div>
+          </div>
+          <div class="mt-4 text-xs leading-6 text-slate-500">The capture status indicates the requested session state. Check the Linux capture-agent service logs if no packets arrive. A cloud VPS only observes traffic visible to its own virtual interface.</div>
+        </article>
+      </section>
+
+      <section class="glass overflow-hidden rounded-2xl">
+        <div class="flex flex-col justify-between gap-3 border-b border-line p-4 md:flex-row md:items-center">
+          <div><h2 class="font-semibold text-white">Packet explorer</h2><p class="text-xs text-slate-500">Latest captured packet metadata</p></div>
+          <div class="flex flex-col gap-2 sm:flex-row">
+            <input class="field !w-full sm:!w-56" placeholder="Search IP, port or summary..." x-model="search" @input.debounce.350ms="loadPackets()">
+            <select class="field !w-full sm:!w-36" x-model="protocolFilter" @change="loadPackets()">
+              <option>ALL</option><option>TCP</option><option>UDP</option><option>DNS</option><option>ICMP</option><option>IPv4</option><option>IPv6</option><option>ARP</option><option>OTHER</option>
+            </select>
+            <button class="btn" @click="exportCsv()">Export CSV</button>
+          </div>
+        </div>
+        <div class="scrollbar overflow-x-auto">
+          <table class="w-full min-w-[900px] text-left text-xs">
+            <thead class="bg-slate-900/80 text-[10px] uppercase tracking-wider text-slate-500">
+              <tr><th class="px-4 py-3">Time (UTC)</th><th class="px-4 py-3">Protocol</th><th class="px-4 py-3">Source</th><th class="px-4 py-3">Destination</th><th class="px-4 py-3">Length</th><th class="px-4 py-3">Summary</th><th class="px-4 py-3">Inspect</th></tr>
+            </thead>
+            <tbody class="divide-y divide-line/70">
+              <template x-for="packet in packets" :key="packet.id">
+                <tr class="cursor-pointer hover:bg-slate-800/60" @click="selectedPacket=packet">
+                  <td class="whitespace-nowrap px-4 py-3 mono text-slate-400" x-text="formatTime(packet.timestamp)"></td>
+                  <td class="px-4 py-3"><span class="protocol" :class="packet.protocol==='TCP'?'text-sky-300':packet.protocol==='DNS'?'text-violet-300':packet.protocol==='UDP'?'text-teal-200':'text-slate-300'" x-text="packet.protocol"></span></td>
+                  <td class="px-4 py-3 mono text-slate-300" x-text="endpoint(packet.src,packet.src_port)"></td>
+                  <td class="px-4 py-3 mono text-slate-300" x-text="endpoint(packet.dst,packet.dst_port)"></td>
+                  <td class="px-4 py-3 text-slate-400" x-text="packet.length+' B'"></td>
+                  <td class="max-w-xs truncate px-4 py-3 text-slate-500" x-text="packet.summary"></td>
+                  <td class="px-4 py-3 text-teal-300">Details →</td>
+                </tr>
+              </template>
+              <template x-if="packets.length===0"><tr><td colspan="7" class="px-4 py-12 text-center text-slate-500">No packets found. Connect the API and start an authorized capture.</td></tr></template>
+            </tbody>
+          </table>
+        </div>
+        <div class="flex items-center justify-between border-t border-line px-4 py-3 text-xs text-slate-500"><span x-text="packets.length+' records displayed · maximum 500 per request'"></span><button class="btn" @click="loadPackets()">Reload packets</button></div>
+      </section>
+
+      <footer class="flex flex-col justify-between gap-2 pb-6 text-[11px] text-slate-600 sm:flex-row">
+        <span>NETSCOPE · Network Packet Analyzer</span>
+        <span>Authorized monitoring only · Header metadata collection · No payload persistence</span>
+      </footer>
+    </main>
+  </div>
+
+  <!-- Packet detail drawer -->
+  <div x-show="selectedPacket" x-cloak x-transition.opacity class="fixed inset-0 z-50 bg-black/70" @click.self="selectedPacket=null">
+    <aside x-show="selectedPacket" x-transition:enter="transition ease-out duration-300" x-transition:enter-start="translate-x-full" x-transition:enter-end="translate-x-0" class="absolute right-0 top-0 h-full w-full max-w-2xl overflow-y-auto border-l border-line bg-[#0b1321] p-5 shadow-2xl">
+      <div class="flex items-center justify-between"><div><div class="text-xs uppercase tracking-widest text-teal-300">Packet inspection</div><h2 class="mt-1 text-xl font-semibold">Protocol details</h2></div><button class="btn" @click="selectedPacket=null">Close ✕</button></div>
+      <template x-if="selectedPacket">
+        <div class="mt-6 space-y-5">
+          <div class="grid grid-cols-2 gap-3">
+            <div class="rounded-xl bg-slate-900 p-3"><div class="text-[10px] uppercase text-slate-500">Protocol</div><div class="mt-1 font-semibold text-teal-200" x-text="selectedPacket.protocol"></div></div>
+            <div class="rounded-xl bg-slate-900 p-3"><div class="text-[10px] uppercase text-slate-500">Frame length</div><div class="mt-1 font-semibold" x-text="selectedPacket.length+' bytes'"></div></div>
+            <div class="rounded-xl bg-slate-900 p-3"><div class="text-[10px] uppercase text-slate-500">Source</div><div class="mt-1 break-all mono text-sm" x-text="endpoint(selectedPacket.src,selectedPacket.src_port)"></div></div>
+            <div class="rounded-xl bg-slate-900 p-3"><div class="text-[10px] uppercase text-slate-500">Destination</div><div class="mt-1 break-all mono text-sm" x-text="endpoint(selectedPacket.dst,selectedPacket.dst_port)"></div></div>
+          </div>
+          <div><h3 class="mb-2 text-sm font-semibold">Protocol layers</h3><div class="flex flex-wrap gap-2"><template x-for="layer in selectedPacket.layers" :key="layer"><span class="protocol text-teal-100" x-text="layer"></span></template></div></div>
+          <div><h3 class="mb-2 text-sm font-semibold">Decoded header fields</h3><pre class="scrollbar overflow-x-auto rounded-xl border border-line bg-[#070c15] p-4 text-xs leading-6 text-emerald-200" x-text="JSON.stringify(selectedPacket.details,null,2)"></pre></div>
+          <div><h3 class="mb-2 text-sm font-semibold">Packet summary</h3><p class="rounded-xl border border-line bg-slate-900 p-3 text-xs leading-6 text-slate-300" x-text="selectedPacket.summary"></p></div>
+          <p class="text-xs leading-5 text-slate-500">Only decoded metadata and selected protocol-header fields are displayed. Raw application payload bytes are not retained by this implementation.</p>
+        </div>
+      </template>
+    </aside>
+  </div>
+
+  <!-- Connection settings -->
+  <div x-show="settingsOpen" x-cloak x-transition.opacity class="fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-4" @click.self="settingsOpen=false">
+    <section class="glass w-full max-w-lg rounded-2xl p-5 shadow-2xl">
+      <div class="flex items-center justify-between"><h2 class="text-lg font-semibold">Connection settings</h2><button class="btn" @click="settingsOpen=false">Close</button></div>
+      <p class="mt-2 text-xs leading-5 text-slate-400">Enter your private Django API endpoint and API key. These values are stored in this browser only. Never put the API key in the HTML source or a public repository.</p>
+      <label class="mt-5 block text-xs text-slate-400">API base URL</label>
+      <input class="field mt-2" x-model="apiBase" placeholder="https://api.example.com">
+      <label class="mt-4 block text-xs text-slate-400">API key</label>
+      <input class="field mt-2" type="password" x-model="apiKey" autocomplete="off" placeholder="Your API key">
+      <div class="mt-5 flex flex-wrap justify-end gap-2"><button class="btn" @click="clearSettings()">Clear</button><button class="btn btn-primary" @click="saveSettings()">Save and connect</button></div>
+    </section>
+  </div>
+
+  <script>
+    function networkAnalyzer() {
+      return {
+        apiBase: localStorage.getItem("netscope_api_base") || "",
+        apiKey: localStorage.getItem("netscope_api_key") || "",
+        connected: false, busy: false, error: "", notice: "",
+        settingsOpen: false, interfaces: [], selectedInterface: "",
+        captureInterface: "", captureStatus: "stopped",
+        packets: [], stats: {}, status: {}, selectedPacket: null,
+        search: "", protocolFilter: "ALL", lastUpdated: "",
+        chart: null, poller: null,
+        get isRunning() { return this.captureStatus === "running"; },
+        get metricCards() {
+          return [
+            {label:"Packets / 60s",value:this.formatNumber(this.stats.packets_last_60s||0),unit:"packets",note:"Recent capture volume",icon:"◈"},
+            {label:"Data / 60s",value:this.formatBytes(this.stats.bytes_last_60s||0),unit:"transferred",note:"Observed frame sizes",icon:"⇅"},
+            {label:"Avg. throughput",value:this.formatBytes(this.stats.average_bytes_per_second||0),unit:"/ sec",note:"Based on a 60-second window",icon:"⌁"},
+            {label:"Stored records",value:this.formatNumber(this.status.packet_count||0),unit:"records",note:"Bounded packet metadata history",icon:"▤"}
+          ];
+        },
+        async init() {
+          this.initChart();
+          if (!this.apiBase || !this.apiKey) this.settingsOpen = true;
+          await this.refreshAll();
+          this.poller = setInterval(() => this.refreshAll(), 2500);
+          this.setupHtmx();
+          window.addEventListener("netscope-motion-ready", () => {
+            if (window.netscopeAnimate) {
+              window.netscopeAnimate(".ease-panel", { opacity: [0, 1], y: [10, 0] }, { duration: 0.45, delay: 0.04 });
+            }
+          }, { once: true });
+          if (window.netscopeAnimate) {
+            window.netscopeAnimate(".ease-panel", { opacity: [0, 1], y: [10, 0] }, { duration: 0.45, delay: 0.04 });
+          }
+        },
+        headers() { return {"X-API-Key":this.apiKey}; },
+        url(path) { return this.apiBase.replace(/\/+$/,"") + path; },
+        async request(path, options={}) {
+          if (!this.apiBase || !this.apiKey) throw new Error("Configure the API URL and API key in Settings.");
+          const response = await fetch(this.url(path), {
+            ...options,
+            headers: {...this.headers(), ...(options.headers||{})}
+          });
+          const contentType = response.headers.get("content-type") || "";
+          const body = contentType.includes("application/json") ? await response.json() : await response.text();
+          if (!response.ok) throw new Error(body.error || body.message || ("HTTP "+response.status));
+          return body;
+        },
+        async refreshAll() {
+          if (!this.apiBase || !this.apiKey) { this.connected=false; return; }
+          try {
+            const [status,stats] = await Promise.all([
+              this.request("/api/status/"), this.request("/api/stats/")
+            ]);
+            this.status=status; this.stats=stats;
+            this.captureStatus=status.capture_status;
+            this.captureInterface=status.interface;
+            this.connected=true; this.error="";
+            this.lastUpdated=new Date().toLocaleTimeString();
+            await Promise.all([this.loadInterfaces(),this.loadPackets()]);
+            this.updateChart();
+          } catch (e) {
+            this.connected=false; this.error=e.message;
+          }
+        },
+        async loadInterfaces() {
+          try {
+            const data=await this.request("/api/interfaces/");
+            this.interfaces=data.interfaces||[];
+            if (!this.selectedInterface && this.interfaces.length) this.selectedInterface=this.interfaces[0].name;
+          } catch(e) { this.error=e.message; }
+        },
+        async loadPackets() {
+          if (!this.apiBase || !this.apiKey) return;
+          try {
+            const params=new URLSearchParams({limit:"150",protocol:this.protocolFilter,q:this.search});
+            const data=await this.request("/api/packets/?"+params.toString());
+            this.packets=data.packets||[];
+          } catch(e) { this.error=e.message; }
+        },
+        async startCapture() {
+          if (!this.selectedInterface) return;
+          if (!confirm("Confirm that you own or are explicitly authorized to monitor this network interface: "+this.selectedInterface+"?")) return;
+          this.busy=true; this.error=""; this.notice="";
+          try {
+            await this.request("/api/capture/start/", {
+              method:"POST", headers:{"Content-Type":"application/json"},
+              body:JSON.stringify({interface:this.selectedInterface,authorized:true})
+            });
+            this.notice="Capture request sent. The Linux Scapy agent must be running.";
+            await this.refreshAll();
+          } catch(e) { this.error=e.message; }
+          finally { this.busy=false; }
+        },
+        async stopCapture() {
+          this.busy=true;
+          try {
+            await this.request("/api/capture/stop/",{method:"POST"});
+            this.notice="Capture stop request sent.";
+            await this.refreshAll();
+          } catch(e) { this.error=e.message; }
+          finally { this.busy=false; }
+        },
+        async exportCsv() {
+          try {
+            const response=await fetch(this.url("/api/export.csv"),{headers:this.headers()});
+            if (!response.ok) throw new Error("CSV export failed: HTTP "+response.status);
+            const blob=await response.blob();
+            const objectUrl=URL.createObjectURL(blob);
+            const a=document.createElement("a"); a.href=objectUrl; a.download="packets.csv"; a.click();
+            URL.revokeObjectURL(objectUrl);
+          } catch(e) { this.error=e.message; }
+        },
+        saveSettings() {
+          this.apiBase=this.apiBase.trim().replace(/\/+$/,"");
+          this.apiKey=this.apiKey.trim();
+          if (!/^https:\/\/[^/]+$/i.test(this.apiBase)) {
+            this.error="Use an HTTPS API base URL, for example https://api.example.com"; return;
+          }
+          if (!this.apiKey) { this.error="Enter the API key."; return; }
+          localStorage.setItem("netscope_api_base",this.apiBase);
+          localStorage.setItem("netscope_api_key",this.apiKey);
+          this.settingsOpen=false; this.error="";
+          this.setupHtmx();
+          this.refreshAll();
+        },
+        clearSettings() {
+          localStorage.removeItem("netscope_api_base");
+          localStorage.removeItem("netscope_api_key");
+          this.apiBase=""; this.apiKey=""; this.connected=false;
+          this.settingsOpen=true; this.notice="Connection settings cleared.";
+        },
+        initChart() {
+          const canvas=document.getElementById("protocolChart");
+          if (!canvas || !window.Chart) return;
+          this.chart=new Chart(canvas,{
+            type:"doughnut",
+            data:{labels:[],datasets:[{data:[],backgroundColor:["#5eead4","#60a5fa","#a78bfa","#fbbf24","#fb7185","#38bdf8","#94a3b8","#c084fc"],borderColor:"#101827",borderWidth:3,hoverOffset:5}]},
+            options:{maintainAspectRatio:false,cutout:"70%",plugins:{legend:{position:"bottom",labels:{color:"#94a3b8",usePointStyle:true,boxWidth:7,padding:18,font:{size:10}}}}}
+          });
+        },
+        updateChart() {
+          if (!this.chart) return;
+          const items=this.stats.protocols||[];
+          this.chart.data.labels=items.map(x=>x.protocol);
+          this.chart.data.datasets[0].data=items.map(x=>x.count);
+          this.chart.update("none");
+        },
+        setupHtmx() {
+          document.body.addEventListener("htmx:configRequest", event => {
+            event.detail.headers["X-API-Key"]=localStorage.getItem("netscope_api_key")||"";
+          });
+          const target=document.getElementById("htmx-status");
+          if (target && this.apiBase) {
+            target.setAttribute("hx-get",this.url("/api/ui/status/"));
+            htmx.process(target);
+          }
+        },
+        endpoint(ip,port) { return ip ? ip+(port!==null && port!==undefined ? ":"+port : "") : "—"; },
+        formatNumber(value) { return new Intl.NumberFormat("en-US").format(value||0); },
+        formatBytes(value) {
+          if (!value) return "0 B";
+          const units=["B","KB","MB","GB","TB"]; let n=value,i=0;
+          while(n>=1024 && i<units.length-1){n/=1024;i++;}
+          return n.toFixed(i===0?0:2)+" "+units[i];
+        },
+        formatTime(value) { return new Date(value).toLocaleTimeString(); }
+      };
+    }
+  </script>
+
+  <!-- HTMX heartbeat target; the API URL is assigned dynamically after settings load. -->
+  <div id="htmx-status" class="hidden" hx-trigger="every 5s" hx-swap="innerHTML" aria-hidden="true"></div>
+</body>
+</html>
