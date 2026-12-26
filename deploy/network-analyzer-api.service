@@ -1,0 +1,21 @@
+[Unit]
+Description=Network Packet Analyzer Django API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=netanalyzer
+Group=netanalyzer
+WorkingDirectory=/opt/network-packet-analyzer/backend
+EnvironmentFile=/opt/network-packet-analyzer/backend/.env
+ExecStart=/opt/network-packet-analyzer/venv/bin/gunicorn config.wsgi:application --bind 127.0.0.1:8000 --workers 2 --timeout 60
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/network-packet-analyzer/backend
+
+[Install]
+WantedBy=multi-user.target

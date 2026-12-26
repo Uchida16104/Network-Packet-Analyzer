@@ -1,0 +1,23 @@
+[Unit]
+Description=Network Packet Analyzer Scapy Capture Agent
+After=network-online.target network-analyzer-api.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=netanalyzer
+Group=netanalyzer
+WorkingDirectory=/opt/network-packet-analyzer/backend
+EnvironmentFile=/opt/network-packet-analyzer/backend/.env
+ExecStart=/opt/network-packet-analyzer/venv/bin/python manage.py capture_agent
+Restart=always
+RestartSec=3
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/network-packet-analyzer/backend
+
+[Install]
+WantedBy=multi-user.target
